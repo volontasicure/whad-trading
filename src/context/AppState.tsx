@@ -3,7 +3,7 @@ import type { LiveMarketData, PnlMode, RealLabOverrides } from "../data/mockData
 import { FALLBACK_LIVE_MARKET_DATA, SESSION_RULES, buildLiveMarketData, mergeRealLabData } from "../data/mockData";
 import { fetchLiveQuotes } from "../lib/marketQuotes";
 import { fetchLabPositions } from "../lib/labPositions";
-import { confirmDebrief, fetchDebrief, type RealDebrief } from "../lib/debrief";
+import { confirmDebrief, fetchDebrief, setEntriesSuspended, type RealDebrief } from "../lib/debrief";
 import { useMarketClock } from "../hooks/useMarketClock";
 import type { DataStatus } from "../types";
 
@@ -19,6 +19,9 @@ interface AppStateValue {
   confirmed: boolean;
   confirmedAt: string | null;
   confirmChoice: () => void;
+  /** Interruttore manuale degli ingressi reali (dal 7/12/2026); null finché /api/debrief non ha risposto. */
+  entriesSuspended: boolean | null;
+  toggleEntriesSuspended: () => Promise<void>;
   now: Date;
   eodAutoClose: boolean;
   autoConfirm: boolean;
@@ -167,8 +170,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     );
   };
 
+  const entriesSuspended = realDebrief ? (realDebrief.entriesSuspended ?? false) : null;
+  const toggleEntriesSuspended = async () => {
+    if (!realDebrief) return;
+    const { entriesSuspended: next, controlUpdatedAt } = await setEntriesSuspended(!(realDebrief.entriesSuspended ?? false));
+    setRealDebrief((prev) => (prev ? { ...prev, entriesSuspended: next, controlUpdatedAt } : prev));
+  };
+
   const value = useMemo<AppStateValue>(
     () => ({
+      entriesSuspended,
+      toggleEntriesSuspended,
       pnlMode,
       setPnlMode,
       confirmed: realDebrief ? realDebrief.confirmedAt != null : confirmed,

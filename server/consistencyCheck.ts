@@ -103,8 +103,10 @@ export async function runConsistencyChecks(opts: { tradingDate: string; sessionO
   // --- 2 e 3. Trade senza gemello nel lab; scostamento del realizzato di oggi ---
   const [realClosedRows, labTouchedRows, labRealizedRows, account, eligibility] = await Promise.all([
     q<{ strategy_id: string; symbol: string; side: Side; realized_pnl: number | null; exit_reason: string | null }>(
+      // Il portafoglio ETF reale ("core", server/realCore.ts) non ha un gemello per riga nel lab (lì sono due lab
+      // separati, trend e rotazione): escluso dai controlli 2 e 3, resta nella riconciliazione broker↔DB (1).
       `SELECT strategy_id, symbol, side, realized_pnl::float8 AS realized_pnl, exit_reason
-       FROM real_positions WHERE status = 'closed' AND exit_time >= $1`,
+       FROM real_positions WHERE status = 'closed' AND exit_time >= $1 AND strategy_id <> 'core'`,
       [sessionOpenUtc]
     ),
     q<{ strategy_id: string; symbol: string; side: Side }>(

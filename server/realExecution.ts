@@ -3,8 +3,9 @@
 // pairsTrading}.ts, mai modificate) — cambia solo la sorgente dello stato (real_positions
 // invece di lab_positions) e la size (sizeByConviction invece di CAPITAL/MAX_POSITIONS).
 //
-// Gate: nessun ordine senza una riga in debrief_confirmations per la data di oggi — stesso
-// controllo umano che c'è già nella UI ("Conferma e attiva"), qui ha finalmente un effetto.
+// Gate (dal 7/12/2026): le USCITE girano sempre; i nuovi ingressi solo se l'interruttore manuale
+// non è acceso (server/realControl.ts). Fino al 7/12 il gate era la conferma giornaliera del
+// debriefing e senza conferma saltava tutto, uscite comprese (10/11-7/12/2026: conto fermo).
 // Le uscite valgono per OGNI strategia con posizioni reali aperte (indipendentemente dal peso
 // di oggi): una posizione aperta ieri sotto ORB esce con le regole di ORB anche se oggi ORB ha
 // peso zero — stessa logica già in tick.ts per i lab.
@@ -19,6 +20,8 @@
 
 import { alpacaFetch, requireCredentials } from "./alpaca.js";
 import { db } from "./db.js";
+import { readTradingControl } from "./realControl.js";
+import { MAX_TOTAL_GROSS } from "./realCore.js";
 import { computeEligibility, computeWeights } from "./strategyAllocation.js";
 import { isRetired } from "./retiredStrategies.js";
 import { sizeByConviction, type SizingCandidate } from "./realSizing.js";
@@ -100,6 +103,8 @@ export interface RealExecutionResult {
   skipped: false;
   /** Vero se i nuovi ingressi sono stati bloccati dal limite di perdita giornaliero. */
   haltedByDailyLoss?: boolean;
+  /** Vero se l'interruttore manuale (server/realControl.ts) blocca i nuovi ingressi: le uscite girano comunque. */
+  entriesSuspended?: boolean;
   /** Strategie ammesse oggi (peso > 0) — vuoto se nessuna supera i gate di server/strategyAllocation.ts. */
   allocatedStrategies: string[];
   exits: number;
@@ -130,6 +135,9 @@ interface AlpacaAccount {
   equity: string;
   /** Equity alla chiusura precedente: base per la perdita giornaliera. */
   last_equity: string;
+  long_market_value?: string;
+  /** Negativo per le posizioni short. */
+  short_market_value?: string;
 }
 
 /** Alpaca rifiuta stop/limit price con più di 2 decimali sui titoli sopra 1$. */
@@ -359,16 +367,12 @@ function orbBreakoutStrength(entryPrice: number, side: "LONG" | "SHORT", range: 
 }
 
 export async function runRealExecution(ctx: RealExecutionContext): Promise<RealExecutionSummary | RealExecutionResult> {
-  const confirmRows = (await db()`
-    SELECT confirmed_at FROM debrief_confirmations WHERE trading_date = ${ctx.tradingDate}
-  `) as unknown as { confirmed_at: string }[];
-  if (confirmRows.length === 0) return { skipped: true, reason: "debriefing non confermato oggi" };
-
   const creds = requireCredentials();
   if (creds.environment !== "paper") {
     return { skipped: true, reason: `ambiente Alpaca '${creds.environment}', non 'paper': esecuzione reale bloccata per sicurezza` };
   }
 
+  const { entriesSuspended } = await readTradingControl();
   const eligibility = await computeEligibility(ctx.tradingDate);
   const weights = computeWeights(eligibility);
   const allocatedStrategies = eligibility.filter((e) => e.eligible).map((e) => e.strategyId);
@@ -500,9 +504,14 @@ export async function runRealExecution(ctx: RealExecutionContext): Promise<RealE
   // --- Ingressi: per ogni strategia ammessa oggi (peso > 0), solo se non siamo a ridosso della chiusura ---
   let entryCount = 0;
   let haltedByDailyLoss = false;
-  if (!ctx.nearClose) {
+  if (!ctx.nearClose && !entriesSuspended) {
     const account = await alpacaFetch<AlpacaAccount>("/v2/account");
     const capital = Number(account.equity);
+    // Tetto all'esposizione lorda del conto (dal 7/12/2026, con il portafoglio ETF reale di server/realCore.ts:
+    // ETF fino al 100% + pairs fino al 100% arriverebbe al limite Reg T del 200%). Si legge una volta qui e si
+    // aggiorna a ogni ingresso aperto in questo tick.
+    let grossNow = Math.abs(Number(account.long_market_value ?? 0)) + Math.abs(Number(account.short_market_value ?? 0));
+    const grossCap = MAX_TOTAL_GROSS * capital;
     // Limite di perdita giornaliero: oltre -MAX_DAILY_LOSS_PCT dell'equity di ieri (realized +
     // unrealized) niente nuovi ingressi; le uscite restano gestite come sempre.
     const lastEquity = Number(account.last_equity);
@@ -666,6 +675,11 @@ export async function runRealExecution(ctx: RealExecutionContext): Promise<RealE
             skips.push({ strategyId: PAIRS_STRATEGY_ID, subject: c.pairKey, reason: "sizing_zero", signal: Math.abs(c.z) });
             continue;
           }
+          if (grossNow + dollars > grossCap) {
+            skips.push({ strategyId: PAIRS_STRATEGY_ID, subject: c.pairKey, reason: "gross_cap", detail: `lordo ${grossNow.toFixed(0)} + ${dollars.toFixed(0)} oltre ${(MAX_TOTAL_GROSS * 100).toFixed(0)}% dell'equity`, signal: Math.abs(c.z) });
+            continue;
+          }
+          grossNow += dollars;
           const dollarsPerLeg = dollars / 2;
           for (const leg of c.legs) {
             const qty = Math.max(1, Math.floor(dollarsPerLeg / leg.entryPrice));
@@ -698,5 +712,5 @@ export async function runRealExecution(ctx: RealExecutionContext): Promise<RealE
     }
   }
 
-  return { skipped: false, allocatedStrategies, exits: exitCount, entries: entryCount, haltedByDailyLoss };
+  return { skipped: false, allocatedStrategies, exits: exitCount, entries: entryCount, haltedByDailyLoss, entriesSuspended };
 }

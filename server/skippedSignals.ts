@@ -23,7 +23,9 @@ export type SkipReason =
   /** Il sizing per convinzione non ha assegnato nulla (budget troppo piccolo per il titolo). */
   | "sizing_zero"
   /** Limite di perdita giornaliero raggiunto: nessun nuovo ingresso, per nessuna strategia. */
-  | "daily_loss_halt";
+  | "daily_loss_halt"
+  /** L'ingresso porterebbe l'esposizione lorda del conto oltre MAX_TOTAL_GROSS (server/realCore.ts). */
+  | "gross_cap";
 
 export interface SkipRecord {
   strategyId: string;

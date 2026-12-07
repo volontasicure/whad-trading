@@ -53,7 +53,7 @@ export function RulesView() {
     },
     {
       label: "Selezione strategia del mattino",
-      hint: autoConfirm ? "Il sistema attiva la migliore senza intervento" : "Il sistema propone, l'operatore conferma",
+      hint: autoConfirm ? "Il sistema opera da solo; dal debriefing si possono sospendere i nuovi ingressi (le uscite girano sempre)" : "Il sistema propone, l'operatore conferma",
       value: autoConfirm ? "automatica" : "con conferma",
     },
     {

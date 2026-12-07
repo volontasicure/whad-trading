@@ -16,7 +16,7 @@ import {
 } from "../data/mockData";
 
 export function LiveView() {
-  const { pnlMode, eodAutoClose, confirmedAt, liveMarket } = useAppState();
+  const { pnlMode, eodAutoClose, entriesSuspended, liveMarket } = useAppState();
   const { data: real, source: realSource } = useRealPortfolio();
   const best = STRATEGIES[BEST_STRATEGY_INDEX];
   const labPnl = periodPnlFor(best.code.toLowerCase().replace(" ", "-"));
@@ -50,7 +50,7 @@ export function LiveView() {
             </div>
             <div style={{ fontSize: 18, fontWeight: 500, letterSpacing: "-0.015em", lineHeight: 1.25 }}>{best.name}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-secondary-2)" }}>
-              Confermata alle {confirmedAt ?? "15:31"} · Alpaca · conto reale
+              {entriesSuspended ? "Ingressi sospesi a mano" : "Automatico"} · Alpaca · conto reale
             </div>
           </div>
           <Kpi label="REALIZED OGGI" value={money(real.realizedToday)} color={pnlColor(real.realizedToday)} sub={`${real.executions.length} esecuzioni oggi`} />

@@ -230,3 +230,23 @@ CREATE TABLE IF NOT EXISTS trade_review (
 );
 
 CREATE INDEX IF NOT EXISTS trade_review_date_idx ON trade_review (trading_date);
+
+-- Interruttore manuale degli ingressi sul conto reale (dal 7/12/2026). Sostituisce come gate la
+-- conferma giornaliera del debriefing (debrief_confirmations resta solo come storico): dal 10/11
+-- al 7/12/2026 nessuno ha confermato e runRealExecution saltava per intero, uscite comprese.
+-- Ora le uscite girano SEMPRE; questo interruttore, se acceso, blocca solo i nuovi ingressi
+-- (pairs) e il ribilanciamento del portafoglio ETF reale. Una sola riga (id = 1).
+CREATE TABLE IF NOT EXISTS real_trading_control (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  entries_suspended BOOLEAN NOT NULL DEFAULT false,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO real_trading_control (id, entries_suspended) VALUES (1, false) ON CONFLICT (id) DO NOTHING;
+
+-- Lock generico a tempo per lavori che non devono girare due volte in parallelo (dal 7/12/2026,
+-- primo utente: il ribilanciamento ETF reale di server/realCore.ts). INSERT ... ON CONFLICT DO
+-- UPDATE con condizione sul tempo è atomico: la seconda chiamata ravvicinata non ottiene righe.
+CREATE TABLE IF NOT EXISTS job_locks (
+  name TEXT PRIMARY KEY,
+  locked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

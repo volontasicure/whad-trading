@@ -29,6 +29,10 @@ import { todayResultFor, STRATEGY_IDS } from "./debrief.js";
 import { computeEligibility } from "./strategyAllocation.js";
 import { findOrphanLegIds } from "./realSymbols.js";
 import { findExpiredPairs, sessionDateOf, type PairHoldInfo } from "./pairsTimeStop.js";
+import { REAL_CORE_STRATEGY_ID } from "./realCore.js";
+import { ALL_SYMBOLS as ETF_SYMBOLS } from "./trendEtf.js";
+
+const ETF_SYMBOL_SET = new Set(ETF_SYMBOLS);
 
 export interface AlpacaEodPosition {
   symbol: string;
@@ -45,6 +49,8 @@ export interface RealEodOpenRow {
   entry_price: number;
   /** Orario di apertura, per lo stop a tempo del pairs (server/pairsTimeStop.ts). */
   entry_time?: string | Date;
+  /** Le righe del portafoglio ETF reale ("core", server/realCore.ts) non si chiudono mai a fine giornata. */
+  strategy_id?: string;
 }
 
 /**
@@ -166,6 +172,8 @@ export function decideRealEodCloses(
   const orphanIds = findOrphanLegIds(openRows);
   const rowsBySymbol = new Map<string, RealEodOpenRow[]>();
   for (const r of openRows) {
+    // Portafoglio ETF reale: posizioni tenute settimane, escluse dalla regola EOD (come i lab D/E).
+    if (r.strategy_id === REAL_CORE_STRATEGY_ID) continue;
     if (!rowsBySymbol.has(r.symbol)) rowsBySymbol.set(r.symbol, []);
     rowsBySymbol.get(r.symbol)!.push(r);
   }
@@ -174,6 +182,9 @@ export function decideRealEodCloses(
   for (const p of positions) {
     const rows = rowsBySymbol.get(p.symbol) ?? [];
     if (rows.length === 0) {
+      // Un ETF del portafoglio reale non si chiude mai qui, nemmeno senza righe (es. DB non scritto dopo un ordine):
+      // lo segnala la riconciliazione broker↔DB del controllo di coerenza.
+      if (ETF_SYMBOL_SET.has(p.symbol)) continue;
       if (Number(p.unrealized_pl) > 0) plans.push({ position: p, rows: [], whole: true });
       continue;
     }
@@ -244,7 +255,7 @@ export async function runRealEodClose(): Promise<RealEodCloseSummary> {
 
   const positions = await alpacaFetch<AlpacaEodPosition[]>("/v2/positions");
   const openRows = (await db()`
-    SELECT id, symbol, pair_key, side, qty::float8 AS qty, entry_price::float8 AS entry_price, entry_time
+    SELECT id, strategy_id, symbol, pair_key, side, qty::float8 AS qty, entry_price::float8 AS entry_price, entry_time
     FROM real_positions WHERE status = 'open'
   `) as unknown as RealEodOpenRow[];
 

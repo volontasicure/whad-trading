@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { db } from "../server/db.js";
 import { computeRanking } from "../server/debrief.js";
 import { computeEligibility, computeWeights } from "../server/strategyAllocation.js";
+import { readTradingControl, setEntriesSuspended } from "../server/realControl.js";
 
 interface SessionRow {
   trading_date: string;
@@ -21,13 +22,19 @@ const HISTORY_LIMIT = 20;
  * che peso — dal 25/9/2026 non è più un'unica proposta esclusiva), stato di conferma di oggi, e
  * storico sedute reale — tutto da lab_positions/sessions, niente dati finti.
  *
- * POST: registra la conferma di oggi (bottone "Conferma e attiva"). Segna solo che l'utente ha
- * confermato l'allocazione; la riga sessions per oggi verrà scritta stasera da eod-close.ts,
- * che a quel punto legge questa conferma.
+ * POST { suspend: true | false }: accende/spegne l'interruttore manuale degli ingressi reali
+ * (server/realControl.ts, dal 7/12/2026 — le uscite girano sempre). POST senza corpo: registra la
+ * conferma di oggi come prima, ora solo come storico (sessions.confirmed_at), non è più un gate.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method === "POST") {
     try {
+      const body = typeof req.body === "string" ? safeJson(req.body) : (req.body as { suspend?: unknown } | null);
+      if (body && typeof body.suspend === "boolean") {
+        const control = await setEntriesSuspended(body.suspend);
+        res.status(200).json({ entriesSuspended: control.entriesSuspended, controlUpdatedAt: control.updatedAt });
+        return;
+      }
       const tradingDate = new Date().toISOString().slice(0, 10);
       await db()`
         INSERT INTO debrief_confirmations (trading_date, confirmed_at) VALUES (${tradingDate}, now())
@@ -61,6 +68,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       SELECT confirmed_at FROM debrief_confirmations WHERE trading_date = ${tradingDate}
     `) as unknown as { confirmed_at: string }[];
 
+    const control = await readTradingControl();
+
     const sessionRows = (await db()`
       SELECT trading_date, strategy_id, net::float8 AS net, deviation_pct::float8 AS deviation_pct,
              trades, costs::float8 AS costs, confirmed_at
@@ -72,6 +81,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       sessionsUsed,
       allocation,
       confirmedAt: confirmRows[0]?.confirmed_at ?? null,
+      entriesSuspended: control.entriesSuspended,
+      controlUpdatedAt: control.updatedAt,
       sessions: sessionRows.map((r) => ({
         tradingDate: r.trading_date,
         strategyId: r.strategy_id,
@@ -84,5 +95,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   } catch (err) {
     res.status(502).json({ error: (err as Error).message });
+  }
+}
+
+function safeJson(text: string): { suspend?: unknown } | null {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
 }

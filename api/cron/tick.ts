@@ -9,7 +9,8 @@ import { runRealExecution, type RealPositionRow } from "../../server/realExecuti
 import { runRealEodClose, finalizeTodaySession } from "../../server/realEod.js";
 import { runConsistencyIfDue } from "../../server/consistencyRunner.js";
 import { runDailyReviewIfDue } from "../../server/dailyReview.js";
-import { runTrendIfDue } from "../../server/trendRunner.js";
+import { fetchCloses as fetchEtfCloses, fetchPrices as fetchEtfPrices, runTrendIfDue } from "../../server/trendRunner.js";
+import { runRealCoreIfDue } from "../../server/realCore.js";
 import { findExpiredPairs, sessionDateOf, type PairHoldInfo } from "../../server/pairsTimeStop.js";
 import { ETF_LAB_STRATEGY_IDS } from "../../server/trendEtf.js";
 import { isRetired } from "../../server/retiredStrategies.js";
@@ -625,7 +626,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
       realNote = realResult.skipped
         ? `reale: saltata (${realResult.reason})`
-        : `reale: ${realResult.allocatedStrategies.length > 0 ? realResult.allocatedStrategies.join("+") : "nessuna ammessa"}, ${realResult.exits} chiuse/${realResult.entries} aperte${realResult.haltedByDailyLoss ? " (STOP GIORNALIERO: niente nuovi ingressi)" : ""}`;
+        : `reale: ${realResult.allocatedStrategies.length > 0 ? realResult.allocatedStrategies.join("+") : "nessuna ammessa"}, ${realResult.exits} chiuse/${realResult.entries} aperte${realResult.haltedByDailyLoss ? " (STOP GIORNALIERO: niente nuovi ingressi)" : ""}${realResult.entriesSuspended ? " (INGRESSI SOSPESI a mano)" : ""}`;
     } catch (err) {
       realNote = `reale: errore (${(err as Error).message})`;
     }
@@ -644,6 +645,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       consistencyNote = `controllo: errore (${(err as Error).message})`;
     }
 
+    // --- Portafoglio ETF sul conto reale (server/realCore.ts, dal 7/12/2026): ribilanciamento mensile, a lotti di
+    // pochi ordini per tick. Dopo tick_log e dopo il controllo di coerenza; una lettura da lab_state nei tick normali.
+    // L'esito di ogni tentativo resta in lab_state (real_core/rebalance); qui non lancia mai.
+    let coreNote = "core reale: non eseguito";
+    try {
+      coreNote = await runRealCoreIfDue({ now, tradingDate, startedAtMs, nearClose, fetchCloses: fetchEtfCloses, fetchPrices: () => fetchEtfPrices() });
+    } catch (err) {
+      coreNote = `core reale: errore (${(err as Error).message})`;
+    }
+    if (coreNote !== "core reale: non dovuto") {
+      try {
+        await db()`
+          INSERT INTO lab_state (strategy_id, trading_date, key, value, updated_at)
+          VALUES ('real_core', ${tradingDate}, 'last_run', ${JSON.stringify({ at: now.toISOString(), note: coreNote })}::jsonb, now())
+          ON CONFLICT (strategy_id, trading_date, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+        `;
+      } catch {
+        /* best-effort */
+      }
+    }
+
     // --- LAB D trend ETF e LAB E rotazione ETF (server/trendRunner.ts): ribilanciamento mensile, solo lab. Dopo tutto il resto, mai un'eccezione verso l'esterno.
     let trendNote = "trend: non eseguito";
     try {
@@ -652,7 +674,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       trendNote = `trend: errore (${(err as Error).message})`;
     }
 
-    res.status(200).json({ marketOpen: true, nearClose, note, consistency: consistencyNote, trend: trendNote, entriesSummary, eodClosedCount });
+    res.status(200).json({ marketOpen: true, nearClose, note, consistency: consistencyNote, core: coreNote, trend: trendNote, entriesSummary, eodClosedCount });
   } catch (err) {
     res.status(502).json({ error: (err as Error).message });
   }

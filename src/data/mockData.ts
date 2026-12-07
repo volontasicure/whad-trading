@@ -426,7 +426,7 @@ export const SESSION_RULES: SessionRules = {
   closeProfitableAtEod: true,
   eodOrderTime: "21:55",
   debriefTime: "22:15",
-  autoConfirm: false,
+  autoConfirm: true, // dal 7/12/2026: il sistema opera da solo, l'operatore può solo sospendere gli ingressi (server/realControl.ts)
   universe: MARKET.map((m) => m.symbol),
   capitalPerPortfolio: CAPITAL,
   weighting: "equal",

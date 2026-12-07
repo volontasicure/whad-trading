@@ -36,6 +36,9 @@ export interface RealDebrief {
   sessionsUsed: number;
   allocation: AllocationEntry[];
   confirmedAt: string | null;
+  /** Interruttore manuale degli ingressi reali (dal 7/12/2026): se vero niente nuove posizioni né ribilanciamento ETF; le uscite girano sempre. */
+  entriesSuspended?: boolean;
+  controlUpdatedAt?: string | null;
   sessions: RealSession[];
 }
 
@@ -46,6 +49,19 @@ export async function fetchDebrief(): Promise<RealDebrief> {
     throw new Error(`debrief -> ${res.status}`);
   }
   return (await res.json()) as RealDebrief;
+}
+
+/** Accende o spegne l'interruttore manuale degli ingressi reali; lancia se la scrittura fallisce. */
+export async function setEntriesSuspended(suspend: boolean): Promise<{ entriesSuspended: boolean; controlUpdatedAt: string | null }> {
+  const res = await fetch("/api/debrief", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ suspend }),
+  });
+  if (!res.ok) {
+    throw new Error(`debrief suspend -> ${res.status}`);
+  }
+  return (await res.json()) as { entriesSuspended: boolean; controlUpdatedAt: string | null };
 }
 
 /** Registra la conferma di oggi ("Conferma e attiva"); lancia se la scrittura fallisce. */

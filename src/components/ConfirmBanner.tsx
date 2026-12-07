@@ -2,16 +2,15 @@ import { Link, useLocation } from "react-router-dom";
 import { useAppState } from "../context/AppState";
 
 /**
- * Avviso persistente su tutte le pagine quando il mercato è aperto e il debriefing di oggi
- * non è ancora stato confermato. isOpen === true richiesto esplicitamente (non truthy): finché
- * l'orologio di mercato non ha risposto almeno una volta, niente falsi allarmi.
+ * Avviso persistente su tutte le pagine quando gli ingressi sul conto reale sono SOSPESI a mano
+ * (server/realControl.ts, dal 7/12/2026). Prima avvisava della conferma del debriefing mancante:
+ * la conferma non è più un gate, il sistema opera da solo e questo è l'unico stato da segnalare.
  */
 export function ConfirmBanner() {
-  const { confirmed, autoConfirm, marketClock } = useAppState();
+  const { entriesSuspended } = useAppState();
   const location = useLocation();
 
-  if (autoConfirm || confirmed) return null;
-  if (marketClock.isOpen !== true) return null;
+  if (entriesSuspended !== true) return null;
   if (location.pathname === "/debriefing") return null;
 
   return (
@@ -29,9 +28,9 @@ export function ConfirmBanner() {
         textAlign: "center",
       }}
     >
-      <span style={{ fontSize: 12.5 }}>Il mercato è aperto e il debriefing di oggi non è ancora stato confermato.</span>
+      <span style={{ fontSize: 12.5 }}>Ingressi sul conto reale sospesi a mano: niente nuove posizioni né ribilanciamento ETF (le uscite girano).</span>
       <Link to="/debriefing" className="mono" style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.05em", color: "inherit" }}>
-        VAI AL DEBRIEFING →
+        RIATTIVA →
       </Link>
     </div>
   );

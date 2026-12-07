@@ -28,9 +28,7 @@ interface DisplayAllocationEntry {
 
 export function DebriefView() {
   const navigate = useNavigate();
-  const { confirmed, autoConfirm, confirmChoice, realDebrief, debriefSource } = useAppState();
-
-  const isConfirmed = confirmed || autoConfirm;
+  const { realDebrief, debriefSource, entriesSuspended, toggleEntriesSuspended } = useAppState();
   const hasRealRanking = Boolean(realDebrief && realDebrief.sessionsUsed > 0);
 
   let ranking: DisplayRankEntry[];
@@ -181,14 +179,16 @@ export function DebriefView() {
             </div>
             <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
               <div
-                className={`btn-primary${isConfirmed ? " confirmed" : ""}`}
-                style={{ flex: "1 1 160px" }}
+                className={`btn-primary${entriesSuspended === false ? " confirmed" : ""}`}
+                style={{ flex: "1 1 160px", opacity: entriesSuspended == null ? 0.5 : 1 }}
+                title="Il sistema opera da solo. Sospendere blocca i nuovi ingressi e il ribilanciamento ETF; le uscite, lo stop a tempo e la chiusura di fine giornata girano comunque."
                 onClick={() => {
-                  confirmChoice();
-                  navigate("/reale");
+                  if (entriesSuspended == null) return;
+                  if (!window.confirm(entriesSuspended ? "Riattivare gli ingressi sul conto reale?" : "Sospendere i nuovi ingressi sul conto reale? Le uscite continuano a girare.")) return;
+                  toggleEntriesSuspended().catch(() => window.alert("Scrittura non riuscita: riprova."));
                 }}
               >
-                {isConfirmed ? "Attiva sul conto reale ✓" : "Conferma e attiva"}
+                {entriesSuspended == null ? "Stato non disponibile" : entriesSuspended ? "Ingressi sospesi · Riattiva" : "Attivo sul conto reale ✓ · Sospendi"}
               </div>
               <div className="btn-secondary" style={{ flex: "0 1 auto", padding: "11px 14px" }} onClick={() => navigate(firstAllocatedId ? `/strategie/${firstAllocatedId}` : "/lab")}>
                 Vedi il laboratorio
