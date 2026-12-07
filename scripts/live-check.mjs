@@ -76,7 +76,9 @@ if (open.length > 0) {
   else bad(`Allocazione reale include altre strategie: ${[...realStrategies].join(", ")}`);
 }
 const skipped = open.filter((t) => /debriefing non confermato/i.test(t.note || "")).length;
-if (skipped > 0) warn(`${skipped} tick con esecuzione reale saltata: debriefing di oggi non confermato (nessun nuovo ingresso reale)`);
+if (skipped > 0) warn(`${skipped} tick con esecuzione reale saltata per il vecchio gate della conferma (codice precedente al 7/12/2026)`);
+const suspended = open.filter((t) => /INGRESSI SOSPESI/.test(t.note || "")).length;
+if (suspended > 0) warn(`${suspended} tick con ingressi reali sospesi dall'interruttore manuale`);
 
 // 4. Gamba orfana TXN e righe aperte
 const orphan = await sql`SELECT id, symbol, status, exit_reason, exit_time FROM real_positions WHERE id = 131`;
@@ -89,7 +91,7 @@ const rows = await sql`SELECT id, strategy_id, symbol, side, qty::float q, pair_
 const byKey = {};
 for (const r of rows) if (r.pair_key) (byKey[r.pair_key] ??= []).push(r);
 const orphans = Object.entries(byKey).filter(([, l]) => l.length < 2).map(([k]) => k);
-const nonPairs = rows.filter((r) => !r.pair_key);
+const nonPairs = rows.filter((r) => !r.pair_key && r.strategy_id !== "core"); // "core" = portafoglio ETF reale, dal 7/12/2026
 if (orphans.length === 0) ok(`Nessuna gamba orfana (${Object.keys(byKey).length} coppie aperte: ${Object.keys(byKey).join(", ") || "—"})`);
 else warn(`Gambe orfane aperte: ${orphans.join(", ")}`);
 if (nonPairs.length > 0) warn(`Posizioni reali non-pairs aperte: ${nonPairs.map((r) => `${r.strategy_id}:${r.symbol}`).join(", ")}`);
@@ -112,7 +114,7 @@ const realEntries = await sql`SELECT strategy_id, count(*)::int n FROM real_posi
 const labEntries = await sql`SELECT strategy_id, count(*)::int n FROM lab_positions WHERE entry_time >= ${sessionStart} AND entry_time < ${sessionEnd} GROUP BY 1`;
 console.log(`Reale — ingressi: ${JSON.stringify(Object.fromEntries(realEntries.map((r) => [r.strategy_id, r.n])))} | chiuse oggi: ${JSON.stringify(Object.fromEntries(realToday.map((r) => [r.strategy_id, `${r.n} (${Math.round(r.pnl)}$)`])))}`);
 console.log(`Lab   — ingressi: ${JSON.stringify(Object.fromEntries(labEntries.map((r) => [r.strategy_id, r.n])))}`);
-const badReal = realEntries.filter((r) => r.strategy_id !== "pairs");
+const badReal = realEntries.filter((r) => r.strategy_id !== "pairs" && r.strategy_id !== "core");
 if (badReal.length > 0) bad(`Ingressi reali non-pairs oggi: ${badReal.map((r) => `${r.strategy_id}=${r.n}`).join(", ")}`);
 else ok("Nessun ingresso reale non-pairs oggi");
 const vwapShort = labEntries.find((r) => r.strategy_id === "vwap_reversion");
