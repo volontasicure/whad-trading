@@ -250,3 +250,22 @@ CREATE TABLE IF NOT EXISTS job_locks (
   name TEXT PRIMARY KEY,
   locked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Archivio del ripristino del 7/12/2026: lo storico di lab, conto reale, sedute e revisioni è stato
+-- spostato qui (copia esatta + archived_at) per far ripartire la app da zero senza perdere le prove.
+-- Lo legge solo il controllo di ammissione al capitale reale (server/strategyAllocation.ts: storico
+-- minimo e drawdown restano proprietà della strategia, non della app). Ripristino: INSERT ... SELECT.
+CREATE TABLE IF NOT EXISTS lab_positions_archive (LIKE lab_positions);
+ALTER TABLE lab_positions_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS real_positions_archive (LIKE real_positions);
+ALTER TABLE real_positions_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS sessions_archive (LIKE sessions);
+ALTER TABLE sessions_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS debrief_confirmations_archive (LIKE debrief_confirmations);
+ALTER TABLE debrief_confirmations_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS trade_review_archive (LIKE trade_review);
+ALTER TABLE trade_review_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS skipped_signals_archive (LIKE skipped_signals);
+ALTER TABLE skipped_signals_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS lab_state_archive (LIKE lab_state);
+ALTER TABLE lab_state_archive ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;

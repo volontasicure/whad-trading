@@ -98,9 +98,14 @@ export async function computeEligibility(beforeDateIso: string): Promise<Strateg
   for (const strategyId of STRATEGY_IDS) {
     // Netto di costi di esecuzione (server/costs.ts): un gate sul lordo ammetterebbe strategie ad
     // alto turnover (VWAP) il cui edge è consumato dallo slippage sul conto reale.
+    // Storico = righe attuali + archivio del ripristino del 7/12/2026 (db/schema.sql): azzerare i risultati mostrati
+    // nella app non deve azzerare anche il "periodo di prova" e il drawdown della strategia, altrimenti il pairs
+    // resterebbe fuori dal capitale reale per MIN_TRACK_RECORD_SESSIONS sedute senza un motivo di strategia.
     const rows = (await db().query(
       `SELECT (exit_time AT TIME ZONE 'UTC')::date AS d, sum(${LAB_NET_PNL_SQL})::float8 AS net
-       FROM lab_positions
+       FROM (SELECT strategy_id, status, exit_time, realized_pnl, qty, entry_price, exit_price FROM lab_positions
+             UNION ALL
+             SELECT strategy_id, status, exit_time, realized_pnl, qty, entry_price, exit_price FROM lab_positions_archive) AS all_rows
        WHERE status = 'closed' AND strategy_id = $1
          AND (exit_time AT TIME ZONE 'UTC')::date < $2::date
        GROUP BY 1

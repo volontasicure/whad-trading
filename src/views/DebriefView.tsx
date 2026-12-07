@@ -29,7 +29,8 @@ interface DisplayAllocationEntry {
 export function DebriefView() {
   const navigate = useNavigate();
   const { realDebrief, debriefSource, entriesSuspended, toggleEntriesSuspended } = useAppState();
-  const hasRealRanking = Boolean(realDebrief && realDebrief.sessionsUsed > 0);
+  // Dal ripristino del 7/12/2026: se il server risponde, classifica vera anche a zero sedute (prima: snapshot di backtest).
+  const hasRealRanking = Boolean(realDebrief);
 
   let ranking: DisplayRankEntry[];
   let allocation: DisplayAllocationEntry[];
@@ -60,7 +61,10 @@ export function DebriefView() {
         weightPct: Math.round(a.weight * 100),
       };
     });
-    basisLine = `Punteggio sulle ultime ${realDebrief.sessionsUsed} sedut${realDebrief.sessionsUsed === 1 ? "a" : "e"} reali: P&L netto realizzato (lab_positions), solo informativo — non decide più l'allocazione. Sharpe/win rate non ancora calcolati sul reale.`;
+    basisLine =
+      realDebrief.sessionsUsed === 0
+        ? "Nessuna seduta lab chiusa dal ripristino del 7/12/2026 (storico precedente archiviato): la classifica si riempie dalla prossima seduta. Solo informativa, non decide l'allocazione."
+        : `Punteggio sulle ultime ${realDebrief.sessionsUsed} sedut${realDebrief.sessionsUsed === 1 ? "a" : "e"} dal ripristino del 7/12/2026: P&L netto realizzato (lab_positions), solo informativo — non decide più l'allocazione.`;
   } else {
     // Fallback quando non c'è ancora storico live (o /api/debrief non risponde): classifica sul
     // backtest storico reale (src/data/backtestResults.ts, netto di costi), non su numeri inventati.

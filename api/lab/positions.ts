@@ -3,6 +3,7 @@ import { db } from "../../server/db.js";
 import { LAB_NET_PNL_SQL } from "../../server/costs.js";
 import { fetchMarketSession } from "../../server/marketHours.js";
 import { computeLabPeriodPnl, computeRealPeriodPnl } from "../../server/periodPnl.js";
+import { STRATEGY_IDS } from "../../server/debrief.js";
 
 /** Chiave usata per il portafoglio REALE in questa risposta, accanto alle 3 strategie lab. */
 const REAL_PORTFOLIO_KEY = "real";
@@ -105,6 +106,10 @@ export default async function handler(_req: VercelRequest, res: VercelResponse) 
       byStrategy[strategyId].previousMonth = period.previousMonth;
       byStrategy[strategyId].sinceInception = period.sinceInception;
     }
+
+    // Ogni lab compare sempre, anche senza righe (dopo il ripristino del 7/12/2026 i lab ripartono vuoti): una
+    // strategia assente dalla risposta farebbe ricadere la UI sui dati simulati di mockData.ts.
+    for (const id of STRATEGY_IDS) if (!byStrategy[id]) byStrategy[id] = emptyStrategyData();
 
     byStrategy[REAL_PORTFOLIO_KEY] = {
       ...emptyStrategyData(),

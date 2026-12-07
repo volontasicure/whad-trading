@@ -125,7 +125,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       .then((real) => {
         if (cancelled) return;
         setRealDebrief(real);
-        setDebriefSource(real.sessionsUsed > 0 ? "live" : "mock");
+        setDebriefSource("live"); // anche a zero sedute dopo il ripristino del 7/12/2026: dati veri, solo ancora vuoti
       })
       .catch(() => {
         // Endpoint non raggiungibile per davvero: offline. Le view ricadono sui dati finti.

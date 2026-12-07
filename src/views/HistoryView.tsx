@@ -45,7 +45,9 @@ function resolveStrategyNames(compositeId: string): string {
 
 export function HistoryView() {
   const { realDebrief, debriefSource } = useAppState();
-  const hasRealSessions = Boolean(realDebrief && realDebrief.sessions.length > 0);
+  // Dal ripristino del 7/12/2026 (storico archiviato): se il server risponde si mostrano SEMPRE i dati veri, anche
+  // vuoti — prima uno storico vuoto ricadeva sulle sedute simulate di mockData.ts.
+  const hasRealSessions = Boolean(realDebrief);
   const status = debriefSource === "loading" || debriefSource === "offline" ? debriefSource : hasRealSessions ? "live" : "mock";
 
   let stats: DisplayHistoryStat[];
@@ -77,7 +79,10 @@ export function HistoryView() {
       trades: h.trades,
       costs: h.costs,
     }));
-    tableNote = `Strategie ammesse al capitale reale ogni giorno (dal 25/9/2026, anche più insieme) e risultato lab corrispondente (${realDebrief.sessions.length} sedut${realDebrief.sessions.length === 1 ? "a" : "e"} reali).`;
+    tableNote =
+      realDebrief.sessions.length === 0
+        ? "Nessuna seduta registrata dal ripristino del 7/12/2026 (lo storico precedente è archiviato): la prima riga compare a fine seduta."
+        : `Strategie ammesse al capitale reale ogni giorno e risultato lab corrispondente (${realDebrief.sessions.length} sedut${realDebrief.sessions.length === 1 ? "a" : "e"} dal ripristino del 7/12/2026).`;
   } else {
     stats = STRATEGY_HISTORY_STATS.map((s) => ({
       strategyId: s.strategyId,
@@ -112,7 +117,7 @@ export function HistoryView() {
                 : status === "loading"
                   ? "Prima lettura dello storico in corso"
                   : hasRealSessions
-                    ? "Sedute reali da sessions"
+                    ? "Sedute reali da sessions, dal ripristino del 7/12/2026"
                     : "Nessuno storico reale ancora: dati simulati"
             }
           />
