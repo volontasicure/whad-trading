@@ -1,480 +1,257 @@
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Header } from "../components/Header";
-import { PnlModeToggle } from "../components/PnlModeToggle";
-import { Sparkline } from "../components/Sparkline";
+import { useEffect, useState } from "react";
 import { StatusBadge } from "../components/StatusBadge";
-import { TickerTape } from "../components/TickerTape";
-import { useAppState } from "../context/AppState";
-import { useRealPortfolio } from "../hooks/useRealPortfolio";
+import { ETF_NAMES, dec, money, pnlColor } from "../lib/format";
+import { fetchTrend, type EtfLabsSnapshotView, type TrendSnapshotView } from "../lib/trend";
 import type { DataStatus } from "../types";
-import {
-  STRATEGIES,
-  dec,
-  formatPnl,
-  money,
-  pnlColor,
-  periodPnlFor,
-  type BookRow,
-} from "../data/mockData";
 
-/** Realized/Unrealized/Totale hanno senso solo su ULT. GIORNATA e DA INIZIO: sono le uniche
- *  due colonne legate ad "adesso" (posizioni di oggi ancora aperte / qualunque posizione mai
- *  aperta e ancora viva). SETT. PREC./MESE PREC. sono periodi ormai chiusi — l'unrealized non
- *  ha un valore storico lì, quindi restano sempre realized qualunque sia la modalità. */
-type PeriodPnlView = "realized" | "unrealized" | "total";
-const PERIOD_PNL_VIEW_OPTIONS: { id: PeriodPnlView; label: string }[] = [
-  { id: "realized", label: "Realized" },
-  { id: "unrealized", label: "Unrealized" },
-  { id: "total", label: "Totale" },
-];
+
+const PART_LABEL: Record<string, string> = { trend: "Trend ETF", rotation: "Rotazione ETF", pairs: "Coppie (pairs), sovrapposte" };
+
+const COLS = "minmax(150px, 1.5fr) minmax(150px, 1.3fr) minmax(70px, 0.8fr) minmax(70px, 0.8fr) minmax(60px, 0.7fr) minmax(80px, 0.9fr) minmax(80px, 0.9fr) minmax(80px, 0.9fr)";
+
+type LabId = "trend" | "rotation";
+
+function monthLabel(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("it-IT", { month: "long", year: "numeric" });
+}
+
+const pct = (v: number, digits = 1) => `${v >= 0 ? "+" : "−"}${dec(Math.abs(v), digits)}%`;
 
 export function LabView() {
-  const navigate = useNavigate();
-  const { pnlMode, eodAutoClose, liveMarket, realLabStrategies, labPositionsSource } = useAppState();
-  const { book, strategySums, equityCurves, todayRank, positionsToClose } = liveMarket;
-  const [periodPnlView, setPeriodPnlView] = useState<PeriodPnlView>("realized");
-  const { data: realPortfolio } = useRealPortfolio();
+  const [data, setData] = useState<EtfLabsSnapshotView | null>(null);
+  const [status, setStatus] = useState<DataStatus>("loading");
+  const [lab, setLab] = useState<LabId>("trend");
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const d = await fetchTrend();
+        if (!alive) return;
+        setData(d);
+        setStatus("live");
+      } catch {
+        if (alive) setStatus("offline");
+      }
+    };
+    void load();
+    const id = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  const core = data?.core;
+  const snap: TrendSnapshotView | undefined = data?.[lab];
+  const params = data?.params;
 
   return (
     <>
-      <Header kicker="AMBIENTE DI TEST" title="Tre strategie, un solo portafoglio" />
-      <TickerTape />
-      <div style={{ padding: "22px 30px 40px", display: "flex", flexDirection: "column", gap: 20 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: 14 }}>
-          {STRATEGIES.map((s, i) => {
-            const sum = strategySums[i];
-            const rank = todayRank[i];
-            const net = sum.unrealized + sum.realized;
-            const hasRealData = Boolean(realLabStrategies[s.id]);
-            const status: DataStatus =
-              labPositionsSource === "loading" || labPositionsSource === "offline"
-                ? labPositionsSource
-                : hasRealData
-                  ? "live"
-                  : "mock";
-            const statusTitle =
-              status === "offline"
-                ? "/api/lab/positions non raggiungibile: dati simulati"
-                : status === "loading"
-                  ? "Prima lettura delle posizioni in corso"
-                  : status === "live"
-                    ? "Posizioni reali da lab_positions"
-                    : "Nessuna posizione reale ancora: dati simulati";
-            return (
-              <div key={s.id} className="card" style={{ padding: "16px 16px 14px", display: "flex", flexDirection: "column", gap: 14 }}>
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, minHeight: 100 }}>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                      <div className="mono" style={{ fontSize: 10, letterSpacing: "0.13em", color: "var(--text-faint)", whiteSpace: "nowrap" }}>
-                        {s.code}
-                      </div>
-                      <StatusBadge status={status} title={statusTitle} />
-                      {s.retiredOn && (
-                        <div className="mono" title="Nessun nuovo ingresso: bocciata dal backtest di produzione su 10 anni" style={{ fontSize: 8.5, letterSpacing: "0.08em", padding: "2px 5px", borderRadius: 4, whiteSpace: "nowrap", background: "var(--red-tint)", color: "var(--red-ink)" }}>
-                          SPENTA DAL {s.retiredOn.split("-").reverse().join("/")}
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 16, fontWeight: 500, letterSpacing: "-0.01em", lineHeight: 1.25 }}>{s.name}</div>
-                    <div style={{ fontSize: 11.5, color: "var(--text-secondary-2)", lineHeight: 1.45 }}>{s.logic}</div>
-                  </div>
-                  <div
-                    className="badge"
-                    style={{
-                      background: rank === 0 ? "var(--green-tint)" : "var(--fill-neutral)",
-                      color: rank === 0 ? "var(--green-ink)" : "var(--text-faint)",
-                    }}
-                  >
-                    {rank === 0 ? "MIGLIORE OGGI" : `#${rank + 1} OGGI`}
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", alignItems: "flex-end", gap: 18, flexWrap: "wrap" }}>
-                  <Metric label="REALIZED" value={money(sum.realized)} color={pnlColor(sum.realized)} />
-                  <Metric label="UNREALIZED" value={money(sum.unrealized)} color={pnlColor(sum.unrealized)} />
-                  <Metric label="TOTALE" value={money(net)} color={pnlColor(net)} />
-                </div>
-
-                <div style={{ height: 46, margin: "0 -4px" }}>
-                  <Sparkline values={equityCurves[i]} color={net >= 0 ? "var(--green-ink)" : "var(--red-ink)"} />
-                </div>
-
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(56px, 1fr))",
-                    gap: "10px 8px",
-                    borderTop: "1px solid var(--border-divider)",
-                    paddingTop: 12,
-                  }}
-                >
-                  <Stat k="OP" v={String(s.backtest.tradesPerSession)} />
-                  <Stat k="WIN" v={`${Math.round(s.backtest.winRate * 100)}%`} />
-                  <Stat k="SHARPE" v={dec(s.backtest.sharpe, 2)} />
-                  <Stat k="COSTI" v={`−${s.backtest.costs}`} />
-                </div>
-
-                <div className="btn-secondary" onClick={() => navigate(`/strategie/${s.id}`)}>
-                  Parametri e backtest
-                </div>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-end",
+          justifyContent: "space-between",
+          gap: 20,
+          flexWrap: "wrap",
+          padding: "26px 30px 18px",
+          background: "var(--bg-subtle)",
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 5, minWidth: 0 }}>
+          <div className="view-kicker">SIMULAZIONE SU 100.000 $ · NESSUN ORDINE AL BROKER</div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <div className="view-title">Laboratorio</div>
+            {status === "live" ? (
+              // Non "REALE": qui i dati sono veri ma il portafoglio è simulato, per non confonderli con il conto reale.
+              <div className="mono" title="Posizioni dal database del lab, prezzi dal mercato" style={{ fontSize: 8.5, letterSpacing: "0.08em", padding: "2px 5px", borderRadius: 4, whiteSpace: "nowrap", background: "var(--fill-neutral)", color: "var(--text-faint)" }}>
+                DATI LAB
               </div>
-            );
-          })}
+            ) : (
+              <StatusBadge status={status} title={status === "offline" ? "Stato dei lab ETF non raggiungibile" : "Caricamento"} />
+            )}
+          </div>
         </div>
+        <div style={{ display: "flex", alignItems: "stretch", gap: 22, flexWrap: "wrap" }}>
+          <HeaderStat label="COMPOSIZIONE" value="50% trend + 50% rotazione + coppie" />
+          <HeaderStat label="PARAMETRI" value={params ? params.version : "—"} />
+          <HeaderStat label="RIBILANCIAMENTO" value="mensile" />
+        </div>
+      </div>
 
-        <div className="card" style={{ overflow: "hidden" }}>
-          <div
-            style={{
-              padding: "15px 18px",
-              borderBottom: "1px solid var(--border-divider)",
-              display: "flex",
-              flexDirection: "column",
-              gap: 12,
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-              <div style={{ fontSize: 15, fontWeight: 500 }}>P&amp;L realized per periodo</div>
-              <div style={{ fontSize: 11.5, color: "var(--text-secondary-2)" }}>
-                Costi dedotti. Unrealized/Totale disponibili solo su Ult. giornata e Da inizio (le uniche legate ad
-                adesso: sett./mese precedenti sono periodi ormai chiusi). Il conto reale usa ogni giorno la strategia
-                scelta al mattino.
-              </div>
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
-              <div style={{ display: "flex", gap: 6, flex: "0 0 auto" }}>
-                {PERIOD_PNL_VIEW_OPTIONS.map((o) => (
-                  <div
-                    key={o.id}
-                    className={`pill${periodPnlView === o.id ? " active" : ""}`}
-                    onClick={() => setPeriodPnlView(o.id)}
-                  >
-                    {o.label}
-                  </div>
-                ))}
-              </div>
-              <PnlModeToggle />
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(130px, 1.5fr) repeat(4, minmax(86px, 1fr))",
-              alignItems: "center",
-              padding: "0 18px",
-              height: 34,
-              background: "var(--bg-subtle)",
-              borderBottom: "1px solid var(--border-divider)",
-            }}
-          >
-            <div className="table-header-cell">PORTAFOGLIO</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>ULT. GIORNATA</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>SETT. PREC.</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>MESE PREC.</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>DA INIZIO</div>
-          </div>
-
-          {STRATEGIES.map((s, i) => {
-            const p = periodPnlFor(s.code.toLowerCase().replace(" ", "-"), realLabStrategies[s.id]);
-            return (
-              <PnlRow
-                key={s.id}
-                label={s.code}
-                sub={s.shortName}
-                p={p}
-                pnlMode={pnlMode}
-                unrealized={strategySums[i].unrealized}
-                periodPnlView={periodPnlView}
-              />
-            );
-          })}
-          <PnlRow
-            label="REALE"
-            sub="conto Alpaca"
-            p={periodPnlFor("real", realLabStrategies.real)}
-            pnlMode={pnlMode}
-            unrealized={realPortfolio.unrealized}
-            periodPnlView={periodPnlView}
-            highlight
+      <div style={{ padding: "22px 30px 40px", display: "flex", flexDirection: "column", gap: 18 }}>
+        <div style={{ fontSize: 12.5, lineHeight: 1.55, color: "var(--text-secondary)", maxWidth: 820 }}>
+          Lo stesso portafoglio del conto reale, rifatto su un capitale simulato di 100.000 $ e ripartito l'8/12/2026, primo giorno dopo il ripristino. Serve da confronto: se il conto reale si allontana molto da qui, c'è un problema di esecuzione da capire. Ogni motore ha qui il suo conto separato, poi si combinano con i pesi del portafoglio.
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14 }}>
+          <Kpi
+            label="EQUITY PORTAFOGLIO"
+            value={core?.startedAt ? `${Math.round(core.equity).toLocaleString("it-IT")} $` : "—"}
+            color="var(--text-primary)"
+            sub={core?.startedAt ? `su 100.000 $, dal ${new Date(core.startedAt).toLocaleDateString("it-IT")}` : "parte al primo ribilanciamento di entrambi i lab ETF"}
+          />
+          <Kpi
+            label="P&L DALLA PARTENZA"
+            value={core?.startedAt ? money(core.pnl) : "—"}
+            color={core?.startedAt ? pnlColor(core.pnl) : "var(--text-faint)"}
+            sub={core?.startedAt ? `${pct(core.pnlPct, 2)} · netto di costi` : ""}
+          />
+          <Kpi
+            label="ESPOSIZIONE LORDA"
+            value={core ? `${dec(core.grossPct, 0)}%` : "—"}
+            color={core && core.grossPct > 180 ? "var(--red-ink)" : "var(--text-primary)"}
+            sub="core ETF + gambe del pairs; limite di margine 200%"
+          />
+          <Kpi
+            label="PROSSIMO RIBILANCIAMENTO"
+            value={data?.trend.lastRebalance ? monthLabel(data.trend.nextRebalanceMonth) : data ? "al primo avvio" : "—"}
+            color="var(--text-primary)"
+            sub="prima seduta del mese, chiusure della seduta precedente"
           />
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            flexWrap: "wrap",
-            background: "var(--green-tint)",
-            border: "1px solid var(--green-border)",
-            borderRadius: 10,
-            padding: "12px 16px",
-          }}
-        >
-          <div className="mono" style={{ fontSize: 10, letterSpacing: "0.12em", color: "var(--green-ink)", whiteSpace: "nowrap" }}>
-            REGOLA EOD
+        <div className="card" style={{ overflow: "hidden" }}>
+          <div style={{ padding: "15px 18px", borderBottom: "1px solid var(--border-divider)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ fontSize: 15, fontWeight: 500 }}>Da dove viene il risultato</div>
+            <div className="mono" style={{ fontSize: 10, letterSpacing: "0.1em", color: "var(--text-faint)" }}>
+              P&amp;L DI OGNI LAB DALLA PARTENZA × PESO
+            </div>
           </div>
-          <div style={{ fontSize: 12.5, flex: "1 1 240px", minWidth: 0 }}>
-            {eodAutoClose
-              ? "Tutte le posizioni con unrealized positivo vengono chiuse all'ultima asta, su tutti e tre i portafogli laboratorio e sul conto reale."
-              : "Chiusura automatica disattivata: le posizioni restano aperte oltre la seduta e il confronto tra strategie perde validità."}
-          </div>
-          <div
-            className="mono"
-            style={{
-              fontSize: 12,
-              padding: "5px 10px",
-              borderRadius: 6,
-              background: "#ffffff",
-              border: "1px solid var(--green-border)",
-              color: "var(--green-ink)",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {positionsToClose} da chiudere
+          <div style={{ overflowX: "auto" }}>
+            <div style={{ minWidth: 520 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(200px, 2fr) repeat(3, minmax(90px, 1fr))", alignItems: "center", padding: "0 18px", height: 34, background: "var(--bg-subtle)", borderBottom: "1px solid var(--border-divider)" }}>
+                <div className="table-header-cell">LAB</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>P&amp;L LAB</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>PESO</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>CONTRIBUTO</div>
+              </div>
+              {(core?.parts ?? []).map((p) => (
+                <div key={p.strategyId} style={{ display: "grid", gridTemplateColumns: "minmax(200px, 2fr) repeat(3, minmax(90px, 1fr))", alignItems: "center", padding: "0 18px", height: 42, borderBottom: "1px solid var(--border-subtle)" }}>
+                  <div style={{ fontSize: 12.5 }}>{PART_LABEL[p.strategyId] ?? p.strategyId}</div>
+                  <div className="mono" style={{ fontSize: 12, textAlign: "right", color: core?.startedAt ? pnlColor(p.pnl) : "var(--text-faint)" }}>{core?.startedAt ? money(p.pnl) : "—"}</div>
+                  <div className="mono" style={{ fontSize: 12, textAlign: "right", color: "var(--text-secondary-2)" }}>{p.weight === 1 ? "1×" : `${dec(p.weight * 100, 0)}%`}</div>
+                  <div className="mono" style={{ fontSize: 12.5, textAlign: "right", color: core?.startedAt ? pnlColor(p.contribution) : "var(--text-faint)" }}>{core?.startedAt ? money(p.contribution) : "—"}</div>
+                </div>
+              ))}
+              {!core && <div style={{ padding: "18px", fontSize: 12.5, color: "var(--text-faint)" }}>{status === "offline" ? "Stato non raggiungibile." : "Caricamento…"}</div>}
+            </div>
           </div>
         </div>
 
-        <CompositionTable book={book} totals={strategySums} />
+        <div className="card" style={{ overflow: "hidden" }}>
+          <div style={{ padding: "15px 18px", borderBottom: "1px solid var(--border-divider)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 6 }}>
+              {(["trend", "rotation"] as LabId[]).map((id) => (
+                <div key={id} className={`pill${lab === id ? " active" : ""}`} onClick={() => setLab(id)}>
+                  {id === "trend" ? "Trend ETF" : "Rotazione ETF"}
+                </div>
+              ))}
+            </div>
+            {snap && (
+              <div className="mono" style={{ fontSize: 11, color: "var(--text-secondary-2)", display: "flex", gap: 14, flexWrap: "wrap" }}>
+                <span>
+                  equity {Math.round(snap.equity).toLocaleString("it-IT")} $ <span style={{ color: pnlColor(snap.pnl) }}>({money(snap.pnl)})</span>
+                </span>
+                <span>ETF {dec(100 - snap.billsPct - snap.cashPct, 0)}% · T-bill {dec(snap.billsPct, 0)}%</span>
+              </div>
+            )}
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <div style={{ minWidth: 880 }}>
+              <div style={{ display: "grid", gridTemplateColumns: COLS, alignItems: "center", padding: "0 18px", height: 34, background: "var(--bg-subtle)", borderBottom: "1px solid var(--border-divider)" }}>
+                <div className="table-header-cell">ETF</div>
+                <div className="table-header-cell">
+                  {lab === "trend" ? `SEGNALE (MEDIA ${params?.trend.smaDays ?? "—"} SEDUTE)` : `MOMENTUM (${params?.rotation.months.join("-") ?? "—"} MESI)`}
+                </div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>PESO OBIETT.</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>PESO ORA</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>AZIONI</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>MEDIO</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>ULTIMO</div>
+                <div className="table-header-cell" style={{ textAlign: "right" }}>UNREAL.</div>
+              </div>
+              {snap && !snap.lastRebalance && (
+                <div style={{ padding: "22px 18px", fontSize: 12.5, color: "var(--text-faint)" }}>Nessun dato ancora: il primo ribilanciamento avviene alla prima esecuzione a mercato aperto.</div>
+              )}
+              {snap?.lastRebalance &&
+                [...snap.rows]
+                  .sort((a, b) => (a.symbol === "BIL" ? 1 : b.symbol === "BIL" ? -1 : 0) || b.weightPct - a.weightPct || b.targetWeightPct - a.targetWeightPct || (a.score?.rank ?? 99) - (b.score?.rank ?? 99))
+                  .map((r) => (
+                    <div key={r.symbol} className="row-hover" style={{ display: "grid", gridTemplateColumns: COLS, alignItems: "center", padding: "0 18px", height: 46, borderBottom: "1px solid var(--border-subtle)" }}>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                        <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.symbol}</div>
+                        <div style={{ fontSize: 10.5, color: "var(--text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ETF_NAMES[r.symbol]}</div>
+                      </div>
+                      <SignalCell lab={lab} row={r} cashScorePct={snap.cashScorePct} />
+                      <div className="mono" style={{ fontSize: 12, textAlign: "right", color: "var(--text-secondary-2)" }}>{r.targetWeightPct > 0 ? `${dec(r.targetWeightPct, 1)}%` : "—"}</div>
+                      <div className="mono" style={{ fontSize: 12, textAlign: "right" }}>{r.qty > 0 ? `${dec(r.weightPct, 1)}%` : "—"}</div>
+                      <div className="mono" style={{ fontSize: 12, textAlign: "right" }}>{r.qty > 0 ? r.qty.toLocaleString("it-IT") : "—"}</div>
+                      <div className="mono" style={{ fontSize: 11.5, textAlign: "right", color: "var(--text-secondary-2)" }}>{r.entryPrice != null ? dec(r.entryPrice, 2) : "—"}</div>
+                      <div className="mono" style={{ fontSize: 11.5, textAlign: "right" }}>{r.last != null ? dec(r.last, 2) : "—"}</div>
+                      <div className="mono" style={{ fontSize: 12.5, textAlign: "right", color: pnlColor(r.unrealized) }}>{r.qty > 0 ? money(r.unrealized) : "—"}</div>
+                    </div>
+                  ))}
+            </div>
+          </div>
+          {snap?.lastRebalance && (
+            <div style={{ padding: "10px 18px", fontSize: 11, color: "var(--text-faint)" }}>
+              Ultimo ribilanciamento il {new Date(snap.lastRebalance.date).toLocaleDateString("it-IT")}: {snap.lastRebalance.closes} chiuse, {snap.lastRebalance.opens} aperte · realizzato netto {money(snap.realizedNet)} · aperto {money(snap.unrealized)}
+            </div>
+          )}
+        </div>
+
       </div>
     </>
   );
 }
 
-function Metric({ label, value, color }: { label: string; value: string; color: string }) {
+function SignalCell({ lab, row, cashScorePct }: { lab: LabId; row: EtfLabsSnapshotView["trend"]["rows"][number]; cashScorePct: number | null }) {
+  if (row.symbol === "BIL") return <div className="mono" style={{ fontSize: 11.5, color: "var(--text-faint)" }}>{lab === "rotation" && cashScorePct != null ? `soglia ${pct(cashScorePct)}` : "quota non investita"}</div>;
+  if (lab === "trend") {
+    if (!row.signal) return <div className="mono" style={{ fontSize: 11.5, color: "var(--text-faint)" }}>—</div>;
+    return (
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span className={`chip ${row.signal.above ? "chip-long" : "chip-flat"}`}>{row.signal.above ? "SOPRA" : "SOTTO"}</span>
+        <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary-2)", whiteSpace: "nowrap" }}>
+          {pct(row.signal.distancePct)} · vol {dec(row.signal.volPct, 0)}%
+        </div>
+      </div>
+    );
+  }
+  if (!row.score) return <div className="mono" style={{ fontSize: 11.5, color: "var(--text-faint)" }}>—</div>;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      <div className="mono" style={{ fontSize: 9.5, letterSpacing: "0.11em", color: "var(--text-faint)" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <span className={`chip ${row.score.selected ? "chip-long" : "chip-flat"}`}>#{row.score.rank}</span>
+      <div className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary-2)", whiteSpace: "nowrap" }}>{pct(row.score.scorePct)}</div>
+    </div>
+  );
+}
+
+function HeaderStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div className="mono" style={{ fontSize: 9.5, letterSpacing: "0.12em", color: "var(--text-faint)", whiteSpace: "nowrap" }}>
         {label}
       </div>
-      <div className="mono" style={{ fontSize: 23, fontWeight: 500, letterSpacing: "-0.02em", whiteSpace: "nowrap", color }}>
+      <div className="mono" style={{ fontSize: 13, fontWeight: 500, whiteSpace: "nowrap" }}>
         {value}
       </div>
     </div>
   );
 }
 
-function Stat({ k, v }: { k: string; v: string }) {
+function Kpi({ label, value, color, sub }: { label: string; value: string; color: string; sub: string }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-      <div className="mono" style={{ fontSize: 9, letterSpacing: "0.08em", color: "var(--text-faint)", whiteSpace: "nowrap" }}>
-        {k}
+    <div className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 7 }}>
+      <div className="mono" style={{ fontSize: 9.5, letterSpacing: "0.11em", color: "var(--text-faint)", whiteSpace: "nowrap" }}>
+        {label}
       </div>
-      <div className="mono" style={{ fontSize: 13, whiteSpace: "nowrap" }}>
-        {v}
+      <div className="mono" style={{ fontSize: 24, fontWeight: 500, letterSpacing: "-0.02em", whiteSpace: "nowrap", color }}>
+        {value}
       </div>
-    </div>
-  );
-}
-
-function PnlRow({
-  label,
-  sub,
-  p,
-  pnlMode,
-  unrealized,
-  periodPnlView,
-  highlight,
-}: {
-  label: string;
-  sub: string;
-  p: ReturnType<typeof periodPnlFor>;
-  pnlMode: "abs" | "pct";
-  /** Unrealized corrente ("adesso"), non un dato storico — vedi PeriodPnlView sopra. */
-  unrealized: number;
-  periodPnlView: PeriodPnlView;
-  highlight?: boolean;
-}) {
-  // Realized/Unrealized/Totale si applicano solo a ULT. GIORNATA e DA INIZIO: sono le uniche
-  // due colonne legate ad "adesso". SETT./MESE PREC. restano sempre il netto realizzato di
-  // quel periodo, qualunque sia la modalità (un periodo chiuso non ha un "unrealized" storico).
-  const applyView = (realizedValue: number): number => {
-    if (periodPnlView === "unrealized") return unrealized;
-    if (periodPnlView === "total") return realizedValue + unrealized;
-    return realizedValue;
-  };
-  const lastSession = applyView(p.lastSession);
-  const sinceInception = applyView(p.sinceInception);
-
-  return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "minmax(130px, 1.5fr) repeat(4, minmax(86px, 1fr))",
-        alignItems: "center",
-        padding: "0 18px",
-        height: 46,
-        borderBottom: "1px solid var(--border-subtle)",
-        background: highlight ? "var(--bg-real-row)" : "transparent",
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "baseline", gap: 9, minWidth: 0, paddingRight: 10 }}>
-        <div className="mono" style={{ fontSize: 12, fontWeight: 500, whiteSpace: "nowrap" }}>
-          {label}
-        </div>
-        <div style={{ fontSize: 11, color: "var(--text-faint)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-          {sub}
-        </div>
-      </div>
-      <div className="mono" style={{ fontSize: 12.5, textAlign: "right", color: pnlColor(lastSession) }}>
-        {formatPnl(lastSession, pnlMode)}
-      </div>
-      <div className="mono" style={{ fontSize: 12.5, textAlign: "right", color: pnlColor(p.previousWeek) }}>
-        {formatPnl(p.previousWeek, pnlMode)}
-      </div>
-      <div className="mono" style={{ fontSize: 12.5, textAlign: "right", color: pnlColor(p.previousMonth) }}>
-        {formatPnl(p.previousMonth, pnlMode)}
-      </div>
-      <div className="mono" style={{ fontSize: 13, fontWeight: 500, textAlign: "right", color: pnlColor(sinceInception) }}>
-        {formatPnl(sinceInception, pnlMode)}
-      </div>
-    </div>
-  );
-}
-
-function CompositionTable({
-  book,
-  totals,
-}: {
-  book: BookRow[];
-  totals: { unrealized: number; realized: number }[];
-}) {
-  return (
-    <div className="card no-scrollbar-x" style={{ overflow: "hidden" }}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 14,
-          flexWrap: "wrap",
-          padding: "15px 18px",
-          borderBottom: "1px solid var(--border-divider)",
-        }}
-      >
-        <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 500 }}>Composizione comune</div>
-          <div style={{ fontSize: 11.5, color: "var(--text-secondary-2)" }}>
-            Stessi 40 titoli, stesso capitale, equal weight — l'unica variabile è la strategia.
-          </div>
-        </div>
-        <div className="mono" style={{ fontSize: 10, letterSpacing: "0.1em", color: "var(--text-faint)", whiteSpace: "nowrap" }}>
-          U = UNREAL. · R = REAL.
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(120px, 1.5fr) repeat(3, minmax(150px, 1.9fr))",
-          alignItems: "center",
-          padding: "0 18px",
-          height: 34,
-          background: "var(--bg-subtle)",
-          borderBottom: "1px solid var(--border-divider)",
-        }}
-      >
-        <div className="table-header-cell">TITOLO</div>
-        {STRATEGIES.map((s) => (
-          <div
-            key={s.id}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(40px, 1fr) minmax(0, 0.9fr) minmax(0, 0.9fr)",
-              gap: 6,
-              borderLeft: "1px solid var(--border-divider)",
-              paddingLeft: 12,
-            }}
-          >
-            <div className="table-header-cell" style={{ whiteSpace: "nowrap" }}>{s.code}</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>U</div>
-            <div className="table-header-cell" style={{ textAlign: "right" }}>R</div>
-          </div>
-        ))}
-      </div>
-
-      {book.map((row) => (
-        <div
-          key={row.symbol}
-          className="row-hover"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "minmax(120px, 1.5fr) repeat(3, minmax(150px, 1.9fr))",
-            alignItems: "center",
-            padding: "0 18px",
-            height: 42,
-            borderBottom: "1px solid var(--border-subtle)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "baseline", gap: 8, minWidth: 0, paddingRight: 10 }}>
-            <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{row.symbol}</div>
-            <div style={{ fontSize: 11, color: "var(--text-faint)", whiteSpace: "nowrap" }}>{row.qty} pz</div>
-          </div>
-          {row.cells.map((c, ci) => (
-            <div
-              key={ci}
-              style={{
-                display: "grid",
-                gridTemplateColumns: "minmax(40px, 1fr) minmax(0, 0.9fr) minmax(0, 0.9fr)",
-                gap: 6,
-                alignItems: "center",
-                borderLeft: "1px solid var(--border-subtle)",
-                paddingLeft: 12,
-              }}
-            >
-              <span
-                className={`chip ${c.side === "LONG" ? "chip-long" : c.side === "SHORT" ? "chip-short" : "chip-flat"}`}
-                style={{ justifySelf: "start" }}
-              >
-                {c.side}
-              </span>
-              <div className="mono" style={{ fontSize: 12, textAlign: "right", color: c.side === "FLAT" ? "var(--text-disabled)" : pnlColor(c.unreal) }}>
-                {c.side === "FLAT" ? "—" : money(c.unreal)}
-              </div>
-              <div className="mono" style={{ fontSize: 12, textAlign: "right", color: c.real === 0 ? "var(--text-disabled)" : pnlColor(c.real) }}>
-                {c.real === 0 ? "—" : money(c.real)}
-              </div>
-            </div>
-          ))}
-        </div>
-      ))}
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "minmax(120px, 1.5fr) repeat(3, minmax(150px, 1.9fr))",
-          alignItems: "center",
-          padding: "0 18px",
-          height: 46,
-          background: "var(--bg-subtle)",
-        }}
-      >
-        <div style={{ fontSize: 12.5, fontWeight: 500 }}>Totale seduta</div>
-        {totals.map((t, i) => (
-          <div
-            key={i}
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(40px, 1fr) minmax(0, 0.9fr) minmax(0, 0.9fr)",
-              gap: 6,
-              alignItems: "center",
-              borderLeft: "1px solid var(--border-divider)",
-              paddingLeft: 12,
-            }}
-          >
-            <div className="mono" style={{ fontSize: 10, color: "var(--text-faint)", whiteSpace: "nowrap" }}>
-              NET {money(t.unrealized + t.realized)}
-            </div>
-            <div className="mono" style={{ fontSize: 12.5, fontWeight: 500, textAlign: "right", color: pnlColor(t.unrealized) }}>
-              {money(t.unrealized)}
-            </div>
-            <div className="mono" style={{ fontSize: 12.5, fontWeight: 500, textAlign: "right", color: pnlColor(t.realized) }}>
-              {money(t.realized)}
-            </div>
-          </div>
-        ))}
-      </div>
+      <div style={{ fontSize: 11, color: "var(--text-faint)" }}>{sub}</div>
     </div>
   );
 }
